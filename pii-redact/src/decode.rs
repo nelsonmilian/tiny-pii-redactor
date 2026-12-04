@@ -57,6 +57,106 @@ pub fn default_core_pii_set() -> HashSet<String> {
     CORE_PII_ENTITIES.iter().map(|s| s.to_string()).collect()
 }
 
+/// High-precision regex rules for structured API secrets and contextual CVVs
+/// where subword encoders either miss prefixes, misclassify as http_cookie/swift_bic,
+/// or eat surrounding variable names (`KEY=...`).
+struct RegexRule {
+    label: &'static str,
+    regex: Regex,
+    /// Capture group index containing the span to redact (0 = full match, 1 = group 1).
+    group: usize,
+}
+
+fn secret_and_cvv_rules() -> &'static [RegexRule] {
+    static RULES: OnceLock<Vec<RegexRule>> = OnceLock::new();
+    RULES.get_or_init(|| {
+        vec![
+            // GitHub classic personal access tokens (ghp_...)
+            RegexRule {
+                label: "api_key",
+                regex: Regex::new(r"\bghp_[A-Za-z0-9]{16,}\b").expect("valid regex"),
+                group: 0,
+            },
+            // GitHub fine-grained PATs (github_pat_...)
+            RegexRule {
+                label: "api_key",
+                regex: Regex::new(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b").expect("valid regex"),
+                group: 0,
+            },
+            // OpenAI project keys (sk-proj-...)
+            RegexRule {
+                label: "api_key",
+                regex: Regex::new(r"\bsk-proj-[A-Za-z0-9_][A-Za-z0-9_-]{14,}[A-Za-z0-9_]\b")
+                    .expect("valid regex"),
+                group: 0,
+            },
+            // Anthropic API keys (sk-ant-api03-..., including multi-hyphen payloads)
+            RegexRule {
+                label: "api_key",
+                regex: Regex::new(
+                    r"\bsk-ant-api[0-9]{2}-[A-Za-z0-9_][A-Za-z0-9_-]{14,}[A-Za-z0-9_]\b",
+                )
+                .expect("valid regex"),
+                group: 0,
+            },
+            // AWS IAM Access Key IDs (AKIA + 16 uppercase alphanumerics)
+            RegexRule {
+                label: "api_key",
+                regex: Regex::new(r"\bAKIA[A-Z0-9]{16}\b").expect("valid regex"),
+                group: 0,
+            },
+            // Contextual CVV / CVC security codes (3-4 digits directly following cue + optional sep)
+            RegexRule {
+                label: "cvv",
+                regex: Regex::new(r"(?i)\b(?:cvv2?|cvc2?|csc)\s*[:=#]?\s*([0-9]{3,4})\b")
+                    .expect("valid regex"),
+                group: 1,
+            },
+        ]
+    })
+}
+
+/// Overlay high-precision regex matches onto decoded neural spans.
+/// Any overlapping neural span (e.g., `KEY=sk` misclassified as `http_cookie` or `AKIA...` as
+/// `swift_bic`) is replaced by the exact regex span, respecting `allowed_entities`.
+fn apply_regex_overrides(
+    text: &str,
+    mut spans: Vec<(usize, usize, String, f32)>,
+    allowed_entities: Option<&HashSet<String>>,
+) -> Vec<(usize, usize, String, f32)> {
+    let mut additions: Vec<(usize, usize, String, f32)> = Vec::new();
+    for rule in secret_and_cvv_rules() {
+        if let Some(allow) = allowed_entities {
+            if !allow.contains(rule.label) {
+                continue;
+            }
+        }
+        for caps in rule.regex.captures_iter(text) {
+            if let Some(m) = caps.get(rule.group) {
+                additions.push((m.start(), m.end(), rule.label.to_string(), 1.0));
+            }
+        }
+    }
+    if additions.is_empty() {
+        return spans;
+    }
+
+    // Deduplicate overlapping additions (keep first/longest)
+    additions.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)));
+    let mut clean_add: Vec<(usize, usize, String, f32)> = Vec::with_capacity(additions.len());
+    for a in additions {
+        if clean_add.last().map_or(true, |prev| a.0 >= prev.1) {
+            clean_add.push(a);
+        }
+    }
+
+    // Drop any neural span that overlaps an exact regex override
+    spans.retain(|sp| !clean_add.iter().any(|a| sp.0 < a.1 && sp.1 > a.0));
+    spans.extend(clean_add);
+    spans.sort_by_key(|sp| sp.0);
+    spans
+}
+
 /// Pretokenizer shared with `pipeline/eval_pii.py` (`WORD_PUNCT_RE`).
 ///
 /// It is spelled out in Unicode general categories instead of `\w` / `\s`, because those
@@ -517,6 +617,8 @@ impl PiiDetector {
             merged.push(sp);
         }
 
+        let merged = apply_regex_overrides(text, merged, allowed_entities);
+
         Ok(merged
             .into_iter()
             .map(|(s, e, label, score)| DetectedSpan {
@@ -639,5 +741,31 @@ mod tests {
         // The middle piece narrowly prefers phone_number between two confident ssn pieces.
         let run: [&[f32]; 3] = [&[0.0, 4.0, 0.0, 0.0], &[0.0, 1.0, 0.0, 1.3], &[0.0, 4.0, 0.0, 0.0]];
         assert_eq!(best_path(&run, &rule()), vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn regex_overrides_replace_overlapping_neural_spans_and_skip_negatives() {
+        let text = "OPENAI_API_KEY=sk-proj-abc123XYZ789def456 and sk-ant-api03-abc123-XYZ789-def456 and AKIAT17CSI3HHZQRP19K and cvv 739";
+        let base_spans = vec![
+            (0, 17, "http_cookie".to_string(), 0.85),
+            (84, 104, "swift_bic".to_string(), 0.80),
+        ];
+        let out = apply_regex_overrides(text, base_spans, None);
+        let got: Vec<(&str, &str)> = out
+            .iter()
+            .map(|(s, e, l, _)| (l.as_str(), &text[*s..*e]))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("api_key", "sk-proj-abc123XYZ789def456"),
+                ("api_key", "sk-ant-api03-abc123-XYZ789-def456"),
+                ("api_key", "AKIAT17CSI3HHZQRP19K"),
+                ("cvv", "739"),
+            ]
+        );
+
+        let neg = "Update sk-project, sk-ant-notes, ghp-test, AKIA, cvv number 412, cvv 2, code 412.";
+        assert!(apply_regex_overrides(neg, vec![], None).is_empty());
     }
 }
