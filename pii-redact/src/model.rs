@@ -527,6 +527,36 @@ impl WeightStore {
         Ok(t.to_vec1::<f32>()?)
     }
 
+    fn get_vec_u32(&self, name: &str) -> Result<(Vec<usize>, Vec<u32>)> {
+        let t = self
+            .tensors
+            .get(name)
+            .with_context(|| format!("Missing tensor `{name}`"))?
+            .to_dtype(DType::U32)?;
+        let dims = t.dims().to_vec();
+        Ok((dims, t.flatten_all()?.to_vec1::<u32>()?))
+    }
+
+    fn get_vec_i64(&self, name: &str) -> Result<(Vec<usize>, Vec<i64>)> {
+        let t = self
+            .tensors
+            .get(name)
+            .with_context(|| format!("Missing tensor `{name}`"))?
+            .to_dtype(DType::I64)?;
+        let dims = t.dims().to_vec();
+        Ok((dims, t.flatten_all()?.to_vec1::<i64>()?))
+    }
+
+    fn get_vec_f32(&self, name: &str) -> Result<(Vec<usize>, Vec<f32>)> {
+        let t = self
+            .tensors
+            .get(name)
+            .with_context(|| format!("Missing tensor `{name}`"))?
+            .to_dtype(DType::F32)?;
+        let dims = t.dims().to_vec();
+        Ok((dims, t.flatten_all()?.to_vec1::<f32>()?))
+    }
+
     /// Load a 2D weight matrix as a contiguous flat `Vec<f32>` of length `rows * cols`,
     /// automatically dequantizing `.q8` (U8 +128 offset) or `.q4` (packed 4-bit +8 offset).
     fn get_2d_vec_f32(&self, name: &str, rows: usize, cols: usize) -> Result<Vec<f32>> {
@@ -1295,6 +1325,236 @@ impl ModernBertAttention {
     }
 }
 
+/// Optional sparse Weight-Space Programming (WSP) sidecar loaded purely from `wsp.*`
+/// tensors inside `model.safetensors`. Runs a tiny parallel sparse residual circuit
+/// (binary lexical mask -> sparse relative-offset shifts -> sparse GeGLU MLP -> sparse logit head)
+/// with zero perturbation to the base encoder's weights or non-matching tokens.
+struct SparseWspLayer {
+    /// `(src_slot, dst_slot, delta, gain)`: reads `state[t - delta, src_slot]` and adds to `dst_slot`.
+    shifts: Vec<(usize, usize, isize, f32)>,
+    num_neurons: usize,
+    /// `(row, src_slot, weight)` where `row < 2 * num_neurons` (`0..N` = GELU, `N..2N` = gate).
+    wi: Vec<(usize, usize, f32)>,
+    /// `(dst_slot, neuron_idx, weight)`.
+    wo: Vec<(usize, usize, f32)>,
+}
+
+struct SparseWspSidecar {
+    num_slots: usize,
+    lexical_mask: Vec<u32>,
+    layers: Vec<SparseWspLayer>,
+    /// `(class_id, src_slot, weight)` added directly to final `[seq_len, num_labels]` logits.
+    head: Vec<(usize, usize, f32)>,
+}
+
+impl SparseWspSidecar {
+    fn load_optional(ws: &WeightStore, vocab_size: usize, num_labels: usize) -> Result<Option<Self>> {
+        if !ws.contains("wsp.meta") {
+            return Ok(None);
+        }
+        let (meta_dims, meta) = ws.get_vec_u32("wsp.meta")?;
+        if meta_dims != [2] {
+            bail!("wsp.meta shape {:?} != [2]", meta_dims);
+        }
+        let num_slots = meta[0] as usize;
+        let num_layers = meta[1] as usize;
+        if num_slots == 0 {
+            bail!("wsp.meta num_slots must be > 0");
+        }
+
+        let (mask_dims, lexical_mask) = ws.get_vec_u32("wsp.lexical_mask")?;
+        if mask_dims != [vocab_size] {
+            bail!(
+                "wsp.lexical_mask shape {:?} != [{vocab_size}]",
+                mask_dims
+            );
+        }
+
+        let mut layers = Vec::with_capacity(num_layers);
+        for l in 0..num_layers {
+            let p = format!("wsp.layers.{l}");
+            let mut shifts = Vec::new();
+            let shift_idx_key = format!("{p}.shift_idx");
+            if ws.contains(&shift_idx_key) {
+                let (s_dims, s_idx) = ws.get_vec_i64(&shift_idx_key)?;
+                let (v_dims, s_val) = ws.get_vec_f32(&format!("{p}.shift_val"))?;
+                if s_dims.len() != 2 || s_dims[1] != 3 || v_dims != [s_dims[0]] {
+                    bail!("Invalid shift tensor shapes at layer {l}: {s_dims:?} / {v_dims:?}");
+                }
+                shifts.reserve(s_dims[0]);
+                for i in 0..s_dims[0] {
+                    let src = usize::try_from(s_idx[i * 3])
+                        .with_context(|| format!("Negative src_slot at layer {l}"))?;
+                    let dst = usize::try_from(s_idx[i * 3 + 1])
+                        .with_context(|| format!("Negative dst_slot at layer {l}"))?;
+                    let delta = s_idx[i * 3 + 2] as isize;
+                    if src >= num_slots || dst >= num_slots {
+                        bail!("Shift slot out of bounds at layer {l}: ({src}, {dst}) >= {num_slots}");
+                    }
+                    shifts.push((src, dst, delta, s_val[i]));
+                }
+            }
+
+            let mut num_neurons = 0usize;
+            let mut wi = Vec::new();
+            let mut wo = Vec::new();
+            let mn_key = format!("{p}.mlp_neurons");
+            if ws.contains(&mn_key) {
+                let (mn_dims, mn) = ws.get_vec_u32(&mn_key)?;
+                if mn_dims != [1] {
+                    bail!("{mn_key} shape {:?} != [1]", mn_dims);
+                }
+                num_neurons = mn[0] as usize;
+                if num_neurons > 0 {
+                    let (wi_dims, wi_idx) = ws.get_vec_u32(&format!("{p}.wi_idx"))?;
+                    let (wiv_dims, wi_val) = ws.get_vec_f32(&format!("{p}.wi_val"))?;
+                    if wi_dims.len() != 2 || wi_dims[1] != 2 || wiv_dims != [wi_dims[0]] {
+                        bail!("Invalid wi shapes at layer {l}: {wi_dims:?} / {wiv_dims:?}");
+                    }
+                    wi.reserve(wi_dims[0]);
+                    for i in 0..wi_dims[0] {
+                        let row = wi_idx[i * 2] as usize;
+                        let col = wi_idx[i * 2 + 1] as usize;
+                        if row >= 2 * num_neurons || col >= num_slots {
+                            bail!("wi index out of bounds at layer {l}: ({row}, {col})");
+                        }
+                        wi.push((row, col, wi_val[i]));
+                    }
+
+                    let (wo_dims, wo_idx) = ws.get_vec_u32(&format!("{p}.wo_idx"))?;
+                    let (wov_dims, wo_val) = ws.get_vec_f32(&format!("{p}.wo_val"))?;
+                    if wo_dims.len() != 2 || wo_dims[1] != 2 || wov_dims != [wo_dims[0]] {
+                        bail!("Invalid wo shapes at layer {l}: {wo_dims:?} / {wov_dims:?}");
+                    }
+                    wo.reserve(wo_dims[0]);
+                    for i in 0..wo_dims[0] {
+                        let dst = wo_idx[i * 2] as usize;
+                        let n = wo_idx[i * 2 + 1] as usize;
+                        if dst >= num_slots || n >= num_neurons {
+                            bail!("wo index out of bounds at layer {l}: ({dst}, {n})");
+                        }
+                        wo.push((dst, n, wo_val[i]));
+                    }
+                }
+            }
+
+            layers.push(SparseWspLayer {
+                shifts,
+                num_neurons,
+                wi,
+                wo,
+            });
+        }
+
+        let (h_dims, h_idx) = ws.get_vec_u32("wsp.head_idx")?;
+        let (hv_dims, h_val) = ws.get_vec_f32("wsp.head_val")?;
+        if h_dims.len() != 2 || h_dims[1] != 2 || hv_dims != [h_dims[0]] {
+            bail!("Invalid wsp.head shapes: {h_dims:?} / {hv_dims:?}");
+        }
+        let mut head = Vec::with_capacity(h_dims[0]);
+        for i in 0..h_dims[0] {
+            let cls = h_idx[i * 2] as usize;
+            let src = h_idx[i * 2 + 1] as usize;
+            if cls >= num_labels || src >= num_slots {
+                bail!("wsp.head index out of bounds: ({cls}, {src})");
+            }
+            head.push((cls, src, h_val[i]));
+        }
+
+        Ok(Some(Self {
+            num_slots,
+            lexical_mask,
+            layers,
+            head,
+        }))
+    }
+
+    fn apply_logits(&self, token_ids: &[u32], num_labels: usize, logits: &mut [f32]) {
+        let s = token_ids.len();
+        let d = self.num_slots;
+        let mut state = vec![0.0f32; s * d];
+        let mut delta_buf = vec![0.0f32; s * d];
+
+        // 1. Unpack binary lexical flags (up to 32 bits) into initial state
+        let max_bits = d.min(32);
+        for (t, &tid) in token_ids.iter().enumerate() {
+            let mask = self.lexical_mask.get(tid as usize).copied().unwrap_or(0);
+            if mask != 0 {
+                let row = &mut state[t * d..(t + 1) * d];
+                let mut m = mask;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    if bit < max_bits {
+                        row[bit] = 1.0;
+                    }
+                    m &= m - 1;
+                }
+            }
+        }
+
+        // 2. Run sparse shift + sparse GeGLU MLP layers
+        let mut u_buf = Vec::new();
+        let mut g_buf = Vec::new();
+        for layer in &self.layers {
+            if !layer.shifts.is_empty() {
+                delta_buf.fill(0.0);
+                for &(src, dst, delta, gain) in &layer.shifts {
+                    for t in 0..s {
+                        let j = t as isize - delta;
+                        if j >= 0 && (j as usize) < s {
+                            let v = state[(j as usize) * d + src];
+                            if v != 0.0 {
+                                delta_buf[t * d + dst] += gain * v;
+                            }
+                        }
+                    }
+                }
+                for (st, &dv) in state.iter_mut().zip(delta_buf.iter()) {
+                    *st += dv;
+                }
+            }
+
+            let n = layer.num_neurons;
+            if n > 0 {
+                u_buf.resize(2 * n, 0.0);
+                g_buf.resize(n, 0.0);
+                for t in 0..s {
+                    let row = &mut state[t * d..(t + 1) * d];
+                    u_buf[..2 * n].fill(0.0);
+                    for &(r, c, w) in &layer.wi {
+                        let v = row[c];
+                        if v != 0.0 {
+                            u_buf[r] += w * v;
+                        }
+                    }
+                    gelu_erf_slice(&u_buf[..n], &mut g_buf[..n]);
+                    for i in 0..n {
+                        g_buf[i] *= u_buf[n + i];
+                    }
+                    for &(dst, ni, w) in &layer.wo {
+                        let hv = g_buf[ni];
+                        if hv != 0.0 {
+                            row[dst] += w * hv;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Add sparse classifier head deltas directly onto base logits
+        for t in 0..s {
+            let row = &state[t * d..(t + 1) * d];
+            let lrow = &mut logits[t * num_labels..(t + 1) * num_labels];
+            for &(cls, src, w) in &self.head {
+                let v = row[src];
+                if v != 0.0 {
+                    lrow[cls] += w * v;
+                }
+            }
+        }
+    }
+}
+
 pub struct ModernBertPiiModel {
     pub cfg: ModelConfig,
     pub labels: Vec<String>,
@@ -1305,6 +1565,7 @@ pub struct ModernBertPiiModel {
     head_dense: LinearLayer,
     head_norm: NoBiasLayerNorm,
     classifier: LinearLayer,
+    wsp: Option<SparseWspSidecar>,
     cos_global: Vec<f32>,
     sin_global: Vec<f32>,
     cos_local: Vec<f32>,
@@ -1340,6 +1601,7 @@ impl ModernBertPiiModel {
         let head_dense = ws.linear_no_bias("head_dense", cfg.hidden_size, cfg.hidden_size)?;
         let head_norm = NoBiasLayerNorm::load(&ws, "head_norm", cfg.hidden_size, cfg.norm_eps)?;
         let classifier = ws.linear("classifier", cfg.hidden_size, cfg.num_labels())?;
+        let wsp = SparseWspSidecar::load_optional(&ws, cfg.vocab_size, cfg.num_labels())?;
 
         let (cos_global, sin_global) =
             build_rope_half_cache(max_cached_seq, cfg.head_dim(), cfg.global_rope_theta);
@@ -1362,6 +1624,7 @@ impl ModernBertPiiModel {
             head_dense,
             head_norm,
             classifier,
+            wsp,
             cos_global,
             sin_global,
             cos_local,
@@ -1423,6 +1686,9 @@ impl ModernBertPiiModel {
 
         let mut logits = vec![0.0f32; s * self.cfg.num_labels()];
         self.classifier.forward_into(&scratch.norm_buf, s, &mut logits);
+        if let Some(ref wsp) = self.wsp {
+            wsp.apply_logits(token_ids, self.cfg.num_labels(), &mut logits);
+        }
         Ok(logits)
     }
 }
