@@ -1,0 +1,151 @@
+{
+  "tiny-pii-redactor (6.93M Q8)": {
+    "char_p": 84.82,
+    "char_r": 68.26,
+    "char_f1": 75.65,
+    "span_recall_50": 72.68,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 72.4,
+      "bank_id": 64.1,
+      "card": 50.0,
+      "email": 97.4,
+      "name": 69.9,
+      "phone": 87.2,
+      "ssn": 60.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 35.3,
+    "mean_ms": 37.0,
+    "weights_mb": 6.69,
+    "params_m": 6.93,
+    "runtime": "rust-candle-f32-from-q8"
+  },
+  "tiny-pii-redactor (9.06M Q8)": {
+    "char_p": 84.67,
+    "char_r": 71.21,
+    "char_f1": 77.36,
+    "span_recall_50": 75.73,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 70.9,
+      "bank_id": 64.1,
+      "card": 50.0,
+      "email": 97.4,
+      "name": 77.3,
+      "phone": 87.2,
+      "ssn": 60.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 32.5,
+    "mean_ms": 33.6,
+    "weights_mb": 8.72,
+    "params_m": 9.06,
+    "runtime": "rust-candle-f32-from-q8"
+  },
+  "Microsoft Presidio (en_core_web_lg)": {
+    "char_p": 67.63,
+    "char_r": 54.53,
+    "char_f1": 60.38,
+    "span_recall_50": 59.67,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 18.6,
+      "bank_id": 35.9,
+      "card": 91.7,
+      "email": 98.7,
+      "name": 74.2,
+      "phone": 85.1,
+      "ssn": 80.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 102.1,
+    "mean_ms": 96.2,
+    "weights_mb": 382.0,
+    "runtime": "spacy-en_core_web_lg"
+  },
+  "Piiranha v1 (278M Q8)": {
+    "char_p": 87.85,
+    "char_r": 57.2,
+    "char_f1": 69.29,
+    "span_recall_50": 57.21,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 85.9,
+      "bank_id": 7.7,
+      "card": 33.3,
+      "email": 65.8,
+      "name": 46.9,
+      "phone": 83.0,
+      "ssn": 60.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 508.6,
+    "mean_ms": 619.4,
+    "weights_mb": 267.0,
+    "params_m": 278.2,
+    "runtime": "pytorch-f32-from-q8"
+  },
+  "GLiNER Multi-PII v1 (289M Q8)": {
+    "char_p": 70.49,
+    "char_r": 76.03,
+    "char_f1": 73.16,
+    "span_recall_50": 77.61,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 72.4,
+      "bank_id": 30.8,
+      "card": 75.0,
+      "email": 61.8,
+      "name": 92.6,
+      "phone": 89.4,
+      "ssn": 60.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 945.0,
+    "mean_ms": 927.8,
+    "weights_mb": 277.3,
+    "params_m": 288.9,
+    "runtime": "pytorch-f32-from-q8"
+  }
+}
