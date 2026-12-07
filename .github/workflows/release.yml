@@ -103,8 +103,8 @@ jobs:
             "./release-stage/${PKG}/${{ matrix.bin }}" "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) used sk-proj-abc123XYZ789def456."
           fi
 
-          mkdir -p artifacts
-          tar -C release-stage -czf "artifacts/${PKG}.tar.gz" "${PKG}"
+          mkdir -p release-dist
+          tar -C release-stage -czf "release-dist/${PKG}.tar.gz" "${PKG}"
 
       - name: Package release archive (Windows)
         if: matrix.archive == 'zip'
@@ -123,14 +123,14 @@ jobs:
           & "$stage\${{ matrix.bin }}" --test-rules defaults --test-rules "$stage\examples\custom-rules.json"
           & "$stage\${{ matrix.bin }}" "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) used sk-proj-abc123XYZ789def456."
 
-          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
-          Compress-Archive -Path $stage -DestinationPath "artifacts\$pkg.zip"
+          New-Item -ItemType Directory -Force -Path "release-dist" | Out-Null
+          Compress-Archive -Path $stage -DestinationPath "release-dist\$pkg.zip"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: pii-redact-${{ matrix.platform }}
-          path: artifacts/*
+          path: release-dist/pii-redact-*
 
   release:
     name: Publish GitHub Release
@@ -141,15 +141,15 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
+          path: release-dist
           merge-multiple: true
 
       - name: Generate SHA256SUMS
-        working-directory: artifacts
+        working-directory: release-dist
         run: sha256sum pii-redact-* > SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: artifacts/*
+          files: release-dist/*
