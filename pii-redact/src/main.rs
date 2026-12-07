@@ -1,6 +1,8 @@
 mod decode;
 mod model;
 mod redact;
+mod rules;
+mod skill;
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -8,14 +10,19 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use anyhow::{Context, Result};
-use clap::{Parser, ValueEnum};
+use anyhow::{bail, Context, Result};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use serde::{Deserialize, Serialize};
 use tokenizers::Tokenizer;
 
 use crate::decode::{default_core_pii_set, pretokenize, DetectedSpan, PiiDetector};
 use crate::model::ModernBertPiiModel;
 use crate::redact::{redact_text, RedactMode};
+use crate::rules::{
+    default_rule_specs, load_active_rules, load_rule_specs_from_file, test_rule_specs,
+    DEFAULT_RULES_JSON,
+};
+use crate::skill::{install_skill, SKILL_MD};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum CliMode {
@@ -33,6 +40,19 @@ enum CliMode {
     Json,
 }
 
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Print or install the agent SKILL.md describing how to use and extend pii-redact
+    Skill {
+        /// Write SKILL.md into .agents/skills/pii-redact/SKILL.md (or --dir)
+        #[arg(long)]
+        install: bool,
+        /// Base skills directory when using --install (defaults to .agents/skills)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+    },
+}
+
 #[derive(Parser, Debug)]
 #[command(
     name = "pii-redact",
@@ -40,6 +60,9 @@ enum CliMode {
     about = "Sub-10M ModernBERT PII detector & redactor, compressed without training (Candle CPU)"
 )]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// Input text to redact (if omitted and --file/--batch-jsonl not set, reads stdin)
     #[arg(value_name = "TEXT")]
     text: Option<String>,
@@ -47,6 +70,22 @@ struct Args {
     /// Path to model directory containing config.json, model.safetensors, tokenizer.json
     #[arg(short, long, env = "PII_REDACT_MODEL_DIR")]
     model_dir: Option<PathBuf>,
+
+    /// Path to a JSON regex rules file to layer on top of built-in rules (repeatable)
+    #[arg(short = 'r', long = "rules", action = ArgAction::Append, value_name = "FILE")]
+    rules: Vec<PathBuf>,
+
+    /// Disable the built-in secret/CVV regex rules (neural model + explicit --rules only)
+    #[arg(long)]
+    no_default_rules: bool,
+
+    /// Print the built-in regex rules as JSON and exit
+    #[arg(long)]
+    list_rules: bool,
+
+    /// Validate one or more JSON rules files and run their must_match/must_not_match tests (repeatable)
+    #[arg(long = "test-rules", action = ArgAction::Append, value_name = "FILE")]
+    test_rules: Vec<PathBuf>,
 
     /// Redaction / output mode
     #[arg(long, value_enum, default_value_t = CliMode::Tag)]
@@ -139,6 +178,62 @@ fn resolve_model_dir(explicit: Option<PathBuf>) -> Result<PathBuf> {
 fn main() -> Result<()> {
     let args = Args::parse();
 
+    // Instant commands that do not require loading the neural model
+    if let Some(Command::Skill { install, dir }) = args.command {
+        if install {
+            let path = install_skill(dir)?;
+            println!("Installed pii-redact skill to {}", path.display());
+        } else {
+            print!("{SKILL_MD}");
+        }
+        return Ok(());
+    }
+
+    if args.list_rules {
+        println!("{DEFAULT_RULES_JSON}");
+        return Ok(());
+    }
+
+    if !args.test_rules.is_empty() {
+        let mut total_rules = 0usize;
+        let mut total_cases = 0usize;
+        let mut all_failures: Vec<String> = Vec::new();
+        for path in &args.test_rules {
+            let specs = if path.as_os_str() == "defaults" {
+                default_rule_specs()?
+            } else {
+                load_rule_specs_from_file(path)?
+            };
+            let report = test_rule_specs(&specs)?;
+            total_rules += report.rules_checked;
+            total_cases += report.cases_passed;
+            if report.failures.is_empty() {
+                println!(
+                    "PASS {}: {} rule(s), {} test case(s)",
+                    path.display(),
+                    report.rules_checked,
+                    report.cases_passed
+                );
+            } else {
+                for f in &report.failures {
+                    eprintln!("FAIL {}: {f}", path.display());
+                }
+                all_failures.extend(report.failures);
+            }
+        }
+        if !all_failures.is_empty() {
+            bail!(
+                "{} rule test failure(s) across {} rule(s)",
+                all_failures.len(),
+                total_rules
+            );
+        }
+        println!("All {total_rules} rule(s) and {total_cases} case(s) passed.");
+        return Ok(());
+    }
+
+    let active_rules = load_active_rules(!args.no_default_rules, &args.rules)?;
+
     // Avoid hyperthread contention on small (H=256) GEMMs unless user or RAYON_NUM_THREADS overrides
     let desired_threads = match args.threads {
         Some(0) => None,
@@ -171,9 +266,10 @@ fn main() -> Result<()> {
         .with_truncation(None)
         .map_err(|e| anyhow::anyhow!("Failed to disable tokenizer truncation: {e}"))?;
     tokenizer.with_padding(None);
-    let detector = PiiDetector::new(model, tokenizer, args.max_length);
+    let detector = PiiDetector::new(model, tokenizer, args.max_length, active_rules);
     let load_ms = t_load.elapsed().as_secs_f64() * 1000.0;
 
+    let explicit_entities = args.entities.is_some();
     let allowed: Option<HashSet<String>> = if let Some(ref csv) = args.entities {
         Some(
             csv.split(',')
@@ -201,7 +297,7 @@ fn main() -> Result<()> {
             }
             let item: BatchIn = serde_json::from_str(&line)?;
             let t0 = Instant::now();
-            let spans = detector.detect(&item.text, allowed.as_ref(), args.threshold)?;
+            let spans = detector.detect(&item.text, allowed.as_ref(), explicit_entities, args.threshold)?;
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
             serde_json::to_writer(&mut out, &BatchOut { spans, elapsed_ms: ms })?;
             writeln!(out)?;
@@ -258,12 +354,12 @@ fn main() -> Result<()> {
 
     if let Some(iters) = args.benchmark {
         // Warmup
-        let _ = detector.detect(&input_text, allowed.as_ref(), args.threshold)?;
+        let _ = detector.detect(&input_text, allowed.as_ref(), explicit_entities, args.threshold)?;
         let mut times = Vec::with_capacity(iters);
         let mut last_spans = Vec::new();
         for _ in 0..iters {
             let t0 = Instant::now();
-            last_spans = detector.detect(&input_text, allowed.as_ref(), args.threshold)?;
+            last_spans = detector.detect(&input_text, allowed.as_ref(), explicit_entities, args.threshold)?;
             times.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
         times.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -279,7 +375,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let spans = detector.detect(&input_text, allowed.as_ref(), args.threshold)?;
+    let spans = detector.detect(&input_text, allowed.as_ref(), explicit_entities, args.threshold)?;
     let output_str = match args.mode {
         CliMode::Json => {
             let res = redact_text(&input_text, &spans, RedactMode::Indexed);

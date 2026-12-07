@@ -7,6 +7,7 @@ use serde::Serialize;
 use tokenizers::Tokenizer;
 
 use crate::model::{DecoderConfig, ModernBertPiiModel};
+use crate::rules::{apply_rules, CompiledRule};
 
 pub const CORE_PII_ENTITIES: &[&str] = &[
     // Names
@@ -253,10 +254,16 @@ pub struct PiiDetector {
     pub tokenizer: Tokenizer,
     pub max_length: usize,
     glued_transitions: Option<Vec<f32>>,
+    rules: Vec<CompiledRule>,
 }
 
 impl PiiDetector {
-    pub fn new(model: ModernBertPiiModel, tokenizer: Tokenizer, max_length: usize) -> Self {
+    pub fn new(
+        model: ModernBertPiiModel,
+        tokenizer: Tokenizer,
+        max_length: usize,
+        rules: Vec<CompiledRule>,
+    ) -> Self {
         let glued_transitions = model
             .cfg
             .decoder
@@ -267,6 +274,7 @@ impl PiiDetector {
             tokenizer,
             max_length,
             glued_transitions,
+            rules,
         }
     }
 
@@ -274,6 +282,7 @@ impl PiiDetector {
         &self,
         text: &str,
         allowed_entities: Option<&HashSet<String>>,
+        explicit_entities: bool,
         confidence_threshold: Option<f32>,
     ) -> Result<Vec<DetectedSpan>> {
         let matches = pretokenize(text);
@@ -346,7 +355,14 @@ impl PiiDetector {
             }
         }
 
-        self.decode_from_word_logits(text, &matches, &word_logits, allowed_entities, confidence_threshold)
+        self.decode_from_word_logits(
+            text,
+            &matches,
+            &word_logits,
+            allowed_entities,
+            explicit_entities,
+            confidence_threshold,
+        )
     }
 
     fn accumulate_word_logits(
@@ -386,6 +402,7 @@ impl PiiDetector {
         matches: &[(usize, usize, &str)],
         word_logits: &[Option<Vec<f32>>],
         allowed_entities: Option<&HashSet<String>>,
+        explicit_entities: bool,
         confidence_threshold: Option<f32>,
     ) -> Result<Vec<DetectedSpan>> {
         let labels = &self.model.labels;
@@ -516,6 +533,8 @@ impl PiiDetector {
             }
             merged.push(sp);
         }
+
+        let merged = apply_rules(text, merged, &self.rules, allowed_entities, explicit_entities);
 
         Ok(merged
             .into_iter()

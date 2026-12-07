@@ -1,0 +1,146 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+            archive: tar.gz
+            bin: pii-redact
+            native: true
+          - platform: macos-x86_64
+            os: macos-14
+            target: x86_64-apple-darwin
+            archive: tar.gz
+            bin: pii-redact
+            native: false
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            bin: pii-redact
+            native: true
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
+            bin: pii-redact
+            native: true
+          - platform: windows-x86_64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            archive: zip
+            bin: pii-redact.exe
+            native: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: pii-redact -> target
+
+      - name: Run Rust tests
+        if: matrix.native
+        working-directory: pii-redact
+        run: cargo test --locked --target ${{ matrix.target }}
+
+      - name: Build release binary
+        working-directory: pii-redact
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package release archive (Unix)
+        if: matrix.archive == 'tar.gz'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          PKG="pii-redact-${TAG}-${{ matrix.platform }}"
+          mkdir -p "release-stage/${PKG}/examples"
+          cp "pii-redact/target/${{ matrix.target }}/release/${{ matrix.bin }}" "release-stage/${PKG}/${{ matrix.bin }}"
+          chmod +x "release-stage/${PKG}/${{ matrix.bin }}"
+          cp -r dist/model "release-stage/${PKG}/model"
+          cp examples/custom-rules.json "release-stage/${PKG}/examples/custom-rules.json"
+          cp README.md LICENSE "release-stage/${PKG}/"
+
+          if [ "${{ matrix.native }}" = "true" ]; then
+            "./release-stage/${PKG}/${{ matrix.bin }}" --test-rules defaults --test-rules "release-stage/${PKG}/examples/custom-rules.json"
+            "./release-stage/${PKG}/${{ matrix.bin }}" skill | head -n 5
+            "./release-stage/${PKG}/${{ matrix.bin }}" "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) used sk-proj-abc123XYZ789def456."
+          fi
+
+          mkdir -p artifacts
+          tar -C release-stage -czf "artifacts/${PKG}.tar.gz" "${PKG}"
+
+      - name: Package release archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $pkg = "pii-redact-$tag-${{ matrix.platform }}"
+          $stage = "release-stage\$pkg"
+          New-Item -ItemType Directory -Force -Path "$stage\examples" | Out-Null
+          Copy-Item "pii-redact\target\${{ matrix.target }}\release\${{ matrix.bin }}" "$stage\${{ matrix.bin }}"
+          Copy-Item -Recurse "dist\model" "$stage\model"
+          Copy-Item "examples\custom-rules.json" "$stage\examples\custom-rules.json"
+          Copy-Item "README.md", "LICENSE" "$stage\"
+
+          & "$stage\${{ matrix.bin }}" --test-rules defaults --test-rules "$stage\examples\custom-rules.json"
+          & "$stage\${{ matrix.bin }}" "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) used sk-proj-abc123XYZ789def456."
+
+          New-Item -ItemType Directory -Force -Path "artifacts" | Out-Null
+          Compress-Archive -Path $stage -DestinationPath "artifacts\$pkg.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pii-redact-${{ matrix.platform }}
+          path: artifacts/*
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        working-directory: artifacts
+        run: sha256sum pii-redact-* > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*

@@ -1,0 +1,44 @@
+[
+  {
+    "name": "vendor_live_api_key",
+    "label": "api_key",
+    "pattern": "\\bacme_live_[A-Za-z0-9]{16,}\\b",
+    "group": 0,
+    "mode": "override",
+    "must_match": [
+      {
+        "text": "ACME_SECRET=acme_live_51NxAbCdEfGhIjKlMnOpQr",
+        "expect": "acme_live_51NxAbCdEfGhIjKlMnOpQr"
+      }
+    ],
+    "must_not_match": ["acme_test_12345", "acme_live_short"]
+  },
+  {
+    "name": "contextual_pin",
+    "label": "pin",
+    "pattern": "(?i)\\bpin\\s*[:=#]?\\s*([0-9]{4,6})\\b",
+    "group": 1,
+    "mode": "override",
+    "must_match": [
+      {
+        "text": "Account PIN: 4829",
+        "expect": "4829"
+      }
+    ],
+    "must_not_match": ["pin number 4829", "pin 12"]
+  },
+  {
+    "name": "internal_employee_badge",
+    "label": "employee_id",
+    "pattern": "\\bEMP-[0-9]{6}\\b",
+    "group": 0,
+    "mode": "override",
+    "must_match": [
+      {
+        "text": "Badge EMP-408219 entered Building 2.",
+        "expect": "EMP-408219"
+      }
+    ],
+    "must_not_match": ["EMP-123", "TEMP-408219"]
+  }
+]

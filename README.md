@@ -4,6 +4,7 @@
 </div>
 
 <p align="center">
+  <a href="https://github.com/nelsonmilian/tiny-pii-redactor/releases" target="_blank">Releases</a> |
   <a href="https://huggingface.co/nmilian/tiny-pii-redactor-7m" target="_blank">Hugging Face</a> |
   <a href="docs/EXPERIMENT_REPORT.md">Experiment Report</a> |
   <a href="docs/HF_MODEL_CARD.md">Model Card</a> |
@@ -112,9 +113,19 @@ All results above are in-distribution on synthetic data. See [Usage and Limitati
 
 ## Getting Started
 
-Requires Rust `>= 1.94` (tested on `1.100.1`). All three quantized packages are already included in `dist/`.
+### 1. Download a Prebuilt Release (No Rust Required)
 
-### 1. Build and Run
+Grab the archive for your OS from [GitHub Releases](https://github.com/nelsonmilian/tiny-pii-redactor/releases) (macOS Apple Silicon/Intel, Linux x86_64/ARM64, Windows x86_64). Each archive bundles `pii-redact` together with the default 6.69 MB `model/` directory and `examples/custom-rules.json`:
+
+```bash
+tar -xzf pii-redact-v0.1.0-macos-arm64.tar.gz
+cd pii-redact-v0.1.0-macos-arm64
+./pii-redact "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) emailed alex.murphy@corp.org."
+```
+
+### 2. Or Build from Source
+
+Requires Rust `>= 1.94` (tested on `1.97+`). All three quantized packages are already included in `dist/`.
 
 ```bash
 cd pii-redact
@@ -133,7 +144,27 @@ Output:
 Customer [FIRST_NAME] [LAST_NAME] (SSN: [SSN], DOB: [DATE_OF_BIRTH]) emailed [EMAIL] from [IPV4].
 ```
 
-### 2. Common Modes and Options
+### 3. Custom Regex Rules and Agent Skill
+
+`pii-redact` includes built-in linear-time Rust regex rules for structured API secrets (`ghp_`, `github_pat_`, `sk-proj-`, `sk-ant-api`, `AKIA`) and contextual CVVs (`CVV: 739`), and supports custom JSON rules files for company-specific IDs or vendor keys (see [`examples/custom-rules.json`](examples/custom-rules.json)):
+
+```bash
+# Layer one or more custom JSON rule files on top of the built-in defaults
+pii-redact --rules examples/custom-rules.json "Badge EMP-408219 used acme_live_51NxAbCdEfGhIjKlMnOpQr (PIN: 4829)."
+
+# Inspect built-in rules or validate/test a custom rules file (no model load)
+pii-redact --list-rules
+pii-redact --test-rules examples/custom-rules.json
+
+# Neural model only (disables built-in regex rules; useful for pure model parity checks)
+pii-redact --no-default-rules "Your text here."
+
+# Print or install the built-in SKILL.md so coding agents know how to add & test new rules
+pii-redact skill
+pii-redact skill --install
+```
+
+### 4. Common Modes and Options
 
 ```bash
 # Reversible placeholders (writes the JSON map to stderr)
