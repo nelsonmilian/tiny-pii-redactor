@@ -6,9 +6,9 @@ models/
 pii-redact/target/
 dist/pii-redact
 
-# Large intermediate BF16 / scratch artifacts (keep compact quantized models & JSON metrics)
-dist/model-bf16/
-dist/model-lossless-9m-bf16/
+# Model weights live on Hugging Face (nmilian/tiny-pii-redactor-7m); fetch with ./scripts/fetch-model.sh
+dist/model/
+dist/model-*/
 artifacts/*.pt
 artifacts/*.jsonl
 artifacts/quant_*

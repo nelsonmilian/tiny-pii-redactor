@@ -70,6 +70,10 @@ jobs:
         with:
           workspaces: pii-redact -> target
 
+      - name: Fetch default model from Hugging Face
+        shell: bash
+        run: bash scripts/fetch-model.sh default
+
       - name: Run Rust tests
         if: matrix.native
         working-directory: pii-redact

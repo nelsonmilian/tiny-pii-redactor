@@ -20,7 +20,7 @@
 
 `tiny-pii-redactor` packages a lightweight English token-classification model and a standalone Rust CPU executable (`pii-redact`, ~7.3 MB) powered by [Candle](https://github.com/huggingface/candle) (`0.11.1`), with no Python runtime required. The model is compressed from [kalyan-ks/ettin-17m-nemotron-pii](https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii) (16.89M parameters, 33.0 MB) down to 6.93M parameters (6.69 MB on disk) without fine-tuning or gradient steps.
 
-Three quantized variants are checked into `dist/` so the CLI works right after cloning, and are mirrored on Hugging Face at [nmilian/tiny-pii-redactor-7m](https://huggingface.co/nmilian/tiny-pii-redactor-7m). Because the weights use a custom quantized `.safetensors` layout and hybrid embedding table, they do not load directly with `transformers.AutoModelForTokenClassification`.
+Three quantized variants are hosted on Hugging Face at [nmilian/tiny-pii-redactor-7m](https://huggingface.co/nmilian/tiny-pii-redactor-7m) (fetched via `./scripts/fetch-model.sh` when building from source, and bundled into prebuilt [GitHub Releases](https://github.com/nelsonmilian/tiny-pii-redactor/releases)). Because the weights use a custom quantized `.safetensors` layout and hybrid embedding table, they do not load directly with `transformers.AutoModelForTokenClassification`.
 
 ### Inputs and Outputs
 
@@ -53,15 +53,15 @@ In the upstream `ettin-17m-nemotron-pii` model, 76.3% of all parameters (12.89M 
 | Runtime Memory (RSS) | ~53 MB (6.93M) / ~61 MB (`lossless-9m`) |
 | Median CPU Latency | ~37 ms / doc (Ryzen 5 5600X, 4 threads) |
 
-### Included Variants
+### Available Model Variants (Hugging Face)
 
-Each directory includes its own `config.json`, `model.safetensors`, and compacted `tokenizer.json` (`~639 KB`).
+All three variants live at [nmilian/tiny-pii-redactor-7m](https://huggingface.co/nmilian/tiny-pii-redactor-7m). Each contains `config.json`, `model.safetensors`, and a compacted `tokenizer.json` (`~639 KB`) and can be fetched with `./scripts/fetch-model.sh [default|lossless-9m|ultra-5mb|all]` (SHA-256 verified).
 
-| Local Path | Quantization | Parameters | Weights | Best For |
+| Variant (`./scripts/fetch-model.sh`) | Quantization | Parameters | Weights | Best For |
 | --- | :---: | :---: | :---: | --- |
-| `dist/model` (default) | INT8 (per-row) | 6.93M | 6.69 MB | Default 35-entity redaction (4.9× smaller) |
-| `dist/model-lossless-9m` | INT8 (per-row) | 9.06M | 8.72 MB | Highest accuracy and `--all-entities` (3.8× smaller) |
-| `dist/model-ultra-5mb` | INT4 emb / INT8 body | 6.93M | 5.44 MB | Smallest download footprint (6.1× smaller) |
+| `default` → `dist/model` | INT8 (per-row) | 6.93M | 6.69 MB | Default 35-entity redaction (4.9× smaller) |
+| `lossless-9m` → `dist/model-lossless-9m` | INT8 (per-row) | 9.06M | 8.72 MB | Highest accuracy and `--all-entities` (3.8× smaller) |
+| `ultra-5mb` → `dist/model-ultra-5mb` | INT4 emb / INT8 body | 6.93M | 5.44 MB | Smallest download footprint (6.1× smaller) |
 | `ettin-17m` (ref) | BF16 | 16.89M | 33.0 MB | Uncompressed upstream baseline (`+ 3.5 MB` tokenizer) |
 
 Quantization reduces disk size only. The loader expands tensors to `f32` at startup, so runtime memory and CPU latency are effectively identical across variants (~55–70 ms cold start, ~10–25 ms on ~200-char strings, ~37 ms median / ~22 docs/s on 1,000 Nemotron-PII documents averaging ~865 chars; the decoding rule adds ~0.8 ms per document).
@@ -126,9 +126,10 @@ cd pii-redact-v0.1.0-macos-arm64
 
 ### 2. Or Build from Source
 
-Requires Rust `>= 1.94` (tested on `1.97+`). All three quantized packages are already included in `dist/`.
+Requires Rust `>= 1.94` (tested on `1.97+`). Fetch the default 6.69 MB model from Hugging Face once, then build:
 
 ```bash
+./scripts/fetch-model.sh            # pulls dist/model from Hugging Face (SHA-256 verified)
 cd pii-redact
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 cp target/release/pii-redact ../dist/pii-redact
