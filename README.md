@@ -1,7 +1,8 @@
 <div align="center">
-  <h1>tiny-pii-redactor</h1>
-  <p>A 6.93M-parameter, CPU-ready English PII detector and redactor in Rust (Candle).</p>
+  <img src="docs/banner.png" alt="tiny-pii-redactor: 6.7 MB offline Rust PII redactor showing before-and-after redaction of names, SSNs, emails, CVVs, and API keys" width="100%">
 </div>
+
+<br>
 
 <p align="center">
   <a href="https://github.com/nelsonmilian/tiny-pii-redactor/releases" target="_blank">Releases</a> |
