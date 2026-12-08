@@ -147,5 +147,98 @@
     "weights_mb": 277.3,
     "params_m": 288.9,
     "runtime": "pytorch-f32-from-q8"
+  },
+  "Isotonic DistilBERT PII (66M EN Q8)": {
+    "char_p": 67.18,
+    "char_r": 63.21,
+    "char_f1": 65.14,
+    "span_recall_50": 67.06,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 68.8,
+      "bank_id": 69.2,
+      "card": 100.0,
+      "email": 44.7,
+      "name": 62.0,
+      "phone": 100.0,
+      "ssn": 100.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 146.1,
+    "mean_ms": 164.5,
+    "weights_mb": 63.8,
+    "params_m": 66.4,
+    "runtime": "pytorch-f32-from-q8",
+    "lang": "en"
+  },
+  "Isotonic DeBERTa-v3 PII (184M EN Q8)": {
+    "char_p": 35.39,
+    "char_r": 75.8,
+    "char_f1": 48.26,
+    "span_recall_50": 82.18,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 75.4,
+      "bank_id": 66.7,
+      "card": 100.0,
+      "email": 88.2,
+      "name": 83.4,
+      "phone": 97.9,
+      "ssn": 90.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 501.4,
+    "mean_ms": 558.0,
+    "weights_mb": 176.6,
+    "params_m": 183.9,
+    "runtime": "pytorch-f32-from-q8",
+    "lang": "en"
+  },
+  "NVIDIA GLiNER-PII (446M EN Q8)": {
+    "char_p": 86.37,
+    "char_r": 77.99,
+    "char_f1": 81.97,
+    "span_recall_50": 83.12,
+    "span_tot": 853,
+    "cat_recall": {
+      "address": 81.4,
+      "bank_id": 76.9,
+      "card": 75.0,
+      "email": 81.6,
+      "name": 86.7,
+      "phone": 91.5,
+      "ssn": 60.0
+    },
+    "cat_counts": {
+      "address": 199,
+      "bank_id": 39,
+      "card": 12,
+      "email": 76,
+      "name": 392,
+      "phone": 47,
+      "ssn": 10
+    },
+    "p50_ms": 2659.1,
+    "mean_ms": 2712.3,
+    "weights_mb": 427.2,
+    "params_m": 445.5,
+    "runtime": "pytorch-f32-from-q8",
+    "lang": "en"
   }
 }

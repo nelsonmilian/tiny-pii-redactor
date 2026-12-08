@@ -72,6 +72,69 @@ GLINER_LABELS = [
     "username",
 ]
 
+# Core Nemotron-PII snake_case labels matching nvidia/gliner-PII's training schema
+NVIDIA_GLINER_CORE_LABELS = [
+    "first_name",
+    "last_name",
+    "email",
+    "phone_number",
+    "street_address",
+    "postcode",
+    "date_of_birth",
+    "ssn",
+    "national_id",
+    "tax_id",
+    "credit_debit_card",
+    "cvv",
+    "account_number",
+    "bank_routing_number",
+    "swift_bic",
+    "password",
+    "pin",
+    "api_key",
+    "user_name",
+    "ipv4",
+    "ipv6",
+    "mac_address",
+]
+
+# Core high-risk PII subset of ai4privacy_v2 (excludes non-PII financial fields like
+# AMOUNT, CURRENCY, COMPANYNAME, DATE, TIME, JOBTITLE, etc., matching tiny-pii-redactor)
+AI4PRIVACY_CORE_LABELS = {
+    "FIRSTNAME",
+    "MIDDLENAME",
+    "LASTNAME",
+    "PREFIX",
+    "EMAIL",
+    "PHONENUMBER",
+    "BUILDINGNUMBER",
+    "STREET",
+    "SECONDARYADDRESS",
+    "ZIPCODE",
+    "NEARBYGPSCOORDINATE",
+    "DOB",
+    "SSN",
+    "ACCOUNTNUMBER",
+    "BIC",
+    "IBAN",
+    "CREDITCARDNUMBER",
+    "CREDITCARDCVV",
+    "MASKEDNUMBER",
+    "BITCOINADDRESS",
+    "ETHEREUMADDRESS",
+    "LITECOINADDRESS",
+    "PASSWORD",
+    "PIN",
+    "USERNAME",
+    "IP",
+    "IPV4",
+    "IPV6",
+    "MAC",
+    "PHONEIMEI",
+    "VEHICLEVIN",
+    "VEHICLEVRM",
+}
+
 
 def ensure_gretel_parquet(path: Path) -> Path:
     if path.exists():
@@ -273,20 +336,32 @@ def apply_per_row_q8(module) -> float:
     return total_bytes / (1024 * 1024)
 
 
-def run_piiranha_pt(docs: list[dict], threads: int, per_row_q8: bool = False) -> tuple[list, list[float], int, float]:
+def run_hf_token_cls(
+    docs: list[dict],
+    model_id: str,
+    threads: int,
+    per_row_q8: bool = False,
+    allowed_base_labels: set[str] | None = None,
+) -> tuple[list, list[float], int, float]:
     import torch
     from transformers import AutoModelForTokenClassification, AutoTokenizer
 
     torch.set_num_threads(threads)
-    mid = "iiiorg/piiranha-v1-detect-personal-information"
-    tok = AutoTokenizer.from_pretrained(mid)
-    model = AutoModelForTokenClassification.from_pretrained(mid).eval()
+    tok = AutoTokenizer.from_pretrained(model_id)
+    model = AutoModelForTokenClassification.from_pretrained(model_id).eval()
     n_params = sum(p.numel() for p in model.parameters())
     if per_row_q8:
         weights_mb = apply_per_row_q8(model)
     else:
         weights_mb = sum(p.numel() * p.element_size() for p in model.parameters()) / (1024 * 1024)
-    o_id = [k for k, v in model.config.id2label.items() if v == "O"][0]
+
+    keep_ids: set[int] = set()
+    for k, v in model.config.id2label.items():
+        if v == "O":
+            continue
+        base = v.split("-", 1)[-1]
+        if allowed_base_labels is None or base in allowed_base_labels:
+            keep_ids.add(int(k))
 
     def predict_one(text: str):
         enc = tok(
@@ -308,7 +383,7 @@ def run_piiranha_pt(docs: list[dict], threads: int, per_row_q8: bool = False) ->
         for bi in range(pred_ids.shape[0]):
             for ti, pid in enumerate(pred_ids[bi].tolist()):
                 s, e = offsets[bi][ti].tolist()
-                if s != e and pid != o_id:
+                if s != e and pid in keep_ids:
                     spans.append((s, e))
         return spans
 
@@ -320,6 +395,16 @@ def run_piiranha_pt(docs: list[dict], threads: int, per_row_q8: bool = False) ->
         times.append((time.perf_counter() - t0) * 1000.0)
         preds.append(sp)
     return preds, times, n_params, weights_mb
+
+
+def run_piiranha_pt(docs: list[dict], threads: int, per_row_q8: bool = False) -> tuple[list, list[float], int, float]:
+    return run_hf_token_cls(
+        docs,
+        "iiiorg/piiranha-v1-detect-personal-information",
+        threads=threads,
+        per_row_q8=per_row_q8,
+        allowed_base_labels=None,
+    )
 
 
 def run_piiranha_int8(docs: list[dict], threads: int, keep_onnx: bool = False) -> tuple[list, list[float], int, float]:
@@ -410,9 +495,9 @@ def run_piiranha_int8(docs: list[dict], threads: int, keep_onnx: bool = False) -
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
-def _gliner_predict_chunked(model, text: str) -> list[tuple[int, int]]:
+def _gliner_predict_chunked(model, text: str, labels: list[str] = GLINER_LABELS) -> list[tuple[int, int]]:
     if len(text) <= 1200:
-        ents = model.predict_entities(text, GLINER_LABELS, threshold=0.5)
+        ents = model.predict_entities(text, labels, threshold=0.5)
         return [(e["start"], e["end"]) for e in ents]
     spans = []
     pos = 0
@@ -422,7 +507,7 @@ def _gliner_predict_chunked(model, text: str) -> list[tuple[int, int]]:
             sp = text.rfind(" ", pos + 700, end)
             if sp > pos:
                 end = sp
-        ents = model.predict_entities(text[pos:end], GLINER_LABELS, threshold=0.5)
+        ents = model.predict_entities(text[pos:end], labels, threshold=0.5)
         for e in ents:
             spans.append((pos + e["start"], pos + e["end"]))
         if end >= len(text):
@@ -431,13 +516,18 @@ def _gliner_predict_chunked(model, text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def run_gliner_pt(docs: list[dict], threads: int, per_row_q8: bool = False) -> tuple[list, list[float], int, float]:
+def run_gliner_pt(
+    docs: list[dict],
+    threads: int,
+    per_row_q8: bool = False,
+    model_id: str = "urchade/gliner_multi_pii-v1",
+    labels: list[str] = GLINER_LABELS,
+) -> tuple[list, list[float], int, float]:
     import torch
     from gliner import GLiNER
 
     torch.set_num_threads(threads)
-    mid = "urchade/gliner_multi_pii-v1"
-    model = GLiNER.from_pretrained(mid)
+    model = GLiNER.from_pretrained(model_id)
     model.eval()
     n_params = sum(p.numel() for p in model.parameters())
     if per_row_q8:
@@ -445,11 +535,11 @@ def run_gliner_pt(docs: list[dict], threads: int, per_row_q8: bool = False) -> t
     else:
         weights_mb = sum(p.numel() * p.element_size() for p in model.parameters()) / (1024 * 1024)
 
-    _ = _gliner_predict_chunked(model, docs[0]["text"])
+    _ = _gliner_predict_chunked(model, docs[0]["text"], labels=labels)
     preds, times = [], []
     for d in docs:
         t0 = time.perf_counter()
-        sp = _gliner_predict_chunked(model, d["text"])
+        sp = _gliner_predict_chunked(model, d["text"], labels=labels)
         times.append((time.perf_counter() - t0) * 1000.0)
         preds.append(sp)
     return preds, times, n_params, weights_mb
@@ -550,6 +640,39 @@ def main() -> None:
             preds, times = run_presidio(docs)
             sc = score_predictions(docs, preds)
             sc.update(p50_ms=round(statistics.median(times), 1), mean_ms=round(statistics.mean(times), 1), weights_mb=382.0, runtime="spacy-en_core_web_lg")
+        elif key == "isotonic-distilbert-q8":
+            label = "Isotonic DistilBERT PII (66M EN Q8)"
+            preds, times, n_p, mb = run_hf_token_cls(
+                docs,
+                "Isotonic/distilbert_finetuned_ai4privacy_v2",
+                threads=args.threads,
+                per_row_q8=True,
+                allowed_base_labels=AI4PRIVACY_CORE_LABELS,
+            )
+            sc = score_predictions(docs, preds)
+            sc.update(p50_ms=round(statistics.median(times), 1), mean_ms=round(statistics.mean(times), 1), weights_mb=round(mb, 1), params_m=round(n_p / 1e6, 1), runtime="pytorch-f32-from-q8", lang="en")
+        elif key == "isotonic-deberta-q8":
+            label = "Isotonic DeBERTa-v3 PII (184M EN Q8)"
+            preds, times, n_p, mb = run_hf_token_cls(
+                docs,
+                "Isotonic/deberta-v3-base_finetuned_ai4privacy_v2",
+                threads=args.threads,
+                per_row_q8=True,
+                allowed_base_labels=AI4PRIVACY_CORE_LABELS,
+            )
+            sc = score_predictions(docs, preds)
+            sc.update(p50_ms=round(statistics.median(times), 1), mean_ms=round(statistics.mean(times), 1), weights_mb=round(mb, 1), params_m=round(n_p / 1e6, 1), runtime="pytorch-f32-from-q8", lang="en")
+        elif key == "nvidia-gliner-q8":
+            label = "NVIDIA GLiNER-PII (446M EN Q8)"
+            preds, times, n_p, mb = run_gliner_pt(
+                docs,
+                args.threads,
+                per_row_q8=True,
+                model_id="nvidia/gliner-PII",
+                labels=NVIDIA_GLINER_CORE_LABELS,
+            )
+            sc = score_predictions(docs, preds)
+            sc.update(p50_ms=round(statistics.median(times), 1), mean_ms=round(statistics.mean(times), 1), weights_mb=round(mb, 1), params_m=round(n_p / 1e6, 1), runtime="pytorch-f32-from-q8", lang="en")
         elif key == "piiranha-q8":
             label = "Piiranha v1 (278M Q8)"
             preds, times, n_p, mb = run_piiranha_pt(docs, args.threads, per_row_q8=True)
