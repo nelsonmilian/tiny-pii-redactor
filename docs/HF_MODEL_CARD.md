@@ -181,8 +181,8 @@ See [Usage and Limitations](#usage-and-limitations) before using this model in p
 Grab the archive for your OS from [GitHub Releases](https://github.com/nelsonmilian/tiny-pii-redactor/releases) (macOS Apple Silicon/Intel, Linux x86_64/ARM64, Windows x86_64). Each archive bundles the standalone `pii-redact` binary together with the default 6.69 MB `model/` directory and `examples/custom-rules.json`:
 
 ```bash
-tar -xzf pii-redact-v0.1.0-macos-arm64.tar.gz
-cd pii-redact-v0.1.0-macos-arm64
+tar -xzf pii-redact-v0.1.1-macos-arm64.tar.gz
+cd pii-redact-v0.1.1-macos-arm64
 ./pii-redact "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) emailed alex.murphy@corp.org."
 ```
 

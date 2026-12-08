@@ -1,6 +1,6 @@
 [package]
 name = "pii-redact"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Sub-10M ModernBERT PII detector & redactor in Rust, compressed without training (Candle CPU)"
 
