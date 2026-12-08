@@ -110,7 +110,20 @@ The tables above come from the Python evaluation harness (`pipeline/eval_pii.py`
 
 Chunk boundaries add no measurable error (`97.12%` at 256 tokens vs. `96.98%` full window). Joining 10 unrelated documents lowers F1 by 0.26 when chunked and 0.80 in one window, so send separate documents separately. On the 64 natural long documents, one 2,392-token document accounts for 53 of the 68 misses (52 occurrences of `octocat` labeled `first_name`), missed in single-window mode as well; without it, recall is 95.8%.
 
-All results above are in-distribution on synthetic data. See [Usage and Limitations](#usage-and-limitations) before using this model in production.
+### Out-of-Distribution Benchmark: English-Only Gretel Finance PII (200 docs)
+
+To measure out-of-distribution performance on unseen English documents, `pipeline/eval_gretel_ood.py` benchmarks six **English-only** local CPU redactors on 200 English records from [`gretelai/synthetic_pii_finance_multilingual`](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (`seed=42`, 853 core spans; none of the six trained on it). All five neural models use identical per-row symmetric INT8 weight-only quantization (dequantized to FP32 at runtime) on 4 Apple M4 CPU threads (`artifacts/gretel_ood_results.json`):
+
+| Tool (English-only) | Weight Size (Q8) | Precision | Recall | Char F1 | M4 CPU p50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`nvidia/gliner-PII`](https://huggingface.co/nvidia/gliner-PII) (446M) | 427.2 MB | **86.4%** | **78.0%** | **82.0%** | 2,659.1 ms |
+| `tiny-pii-redactor` (9.06M) | **8.7 MB** | 84.7% | 71.2% | **77.4%** | **32.5 ms** |
+| `tiny-pii-redactor` (6.93M) | **6.7 MB** | 84.8% | 68.3% | **75.7%** | **35.3 ms** |
+| [`Isotonic DistilBERT PII`](https://huggingface.co/Isotonic/distilbert_finetuned_ai4privacy_v2) (66.4M) | 63.8 MB | 67.2% | 63.2% | 65.1% | 146.1 ms |
+| Microsoft Presidio (`en_core_web_lg`) | 382.0 MB *(spaCy)* | 67.6% | 54.5% | 60.4% | 102.1 ms |
+| [`Isotonic DeBERTa-v3 PII`](https://huggingface.co/Isotonic/deberta-v3-base_finetuned_ai4privacy_v2) (183.9M) | 176.6 MB | 35.4% | 75.8% | 48.3% | 501.4 ms |
+
+See [Usage and Limitations](#usage-and-limitations) before using this model in production.
 
 ## Getting Started
 

@@ -53,11 +53,13 @@ model-index:
 ---
 
 <div align="center">
-  <h1>tiny-pii-redactor-7m</h1>
-  <p>A 6.93M-parameter, CPU-ready English PII detection and redaction model based on ModernBERT.</p>
+  <img src="docs/banner.png" alt="tiny-pii-redactor: 6.7 MB offline Rust PII redactor showing before-and-after redaction of names, SSNs, emails, CVVs, and API keys" width="100%">
 </div>
 
+<br>
+
 <p align="center">
+  <a href="https://github.com/nelsonmilian/tiny-pii-redactor/releases" target="_blank">Releases</a> |
   <a href="https://github.com/nelsonmilian/tiny-pii-redactor" target="_blank">GitHub</a> |
   <a href="https://huggingface.co/nmilian/tiny-pii-redactor-7m/blob/main/docs/EXPERIMENT_REPORT.md" target="_blank">Experiment Report</a> |
   <a href="https://huggingface.co/kalyan-ks/ettin-17m-nemotron-pii" target="_blank">Base Model</a> |
@@ -143,17 +145,59 @@ Each table reports two decoders: plain per-word argmax (`Per-Word F1`) and the t
 
 These tables come from the Python evaluation harness, which truncates at 1,024 tokens (64 of the 20,000 test documents exceed that limit, and spans past the cutoff count as misses for every row). On those 64 long documents, the chunked Rust CLI using the default `./` weights reaches 89.92% exact-span F1 (93.28% character recall), compared with 76.95% F1 (68.66% character recall) when truncated. Across 1,000 dev documents per variant, the Python harness and Rust CLI produce identical spans.
 
-All results above are in-distribution on synthetic data. See [Usage and Limitations](#usage-and-limitations) before using this model in production.
+### Out-of-Distribution Benchmark: English-Only Gretel Finance PII (200 docs)
+
+Evaluated on 200 unseen English financial records from [`gretelai/synthetic_pii_finance_multilingual`](https://huggingface.co/datasets/gretelai/synthetic_pii_finance_multilingual) (`seed=42`, 853 core spans; none of the six trained on it; reproducible via [`pipeline/eval_gretel_ood.py`](https://github.com/nelsonmilian/tiny-pii-redactor/blob/main/pipeline/eval_gretel_ood.py)). All five neural models use identical per-row symmetric INT8 weight-only quantization (dequantized to FP32 at runtime) on 4 Apple M4 CPU threads:
+
+| Tool (English-only) | Weight Size (Q8) | Precision | Recall | Char F1 | M4 CPU p50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [`nvidia/gliner-PII`](https://huggingface.co/nvidia/gliner-PII) (446M) | 427.2 MB | **86.4%** | **78.0%** | **82.0%** | 2,659.1 ms |
+| `tiny-pii-redactor` (9.06M) | **8.7 MB** | 84.7% | 71.2% | **77.4%** | **32.5 ms** |
+| `tiny-pii-redactor` (6.93M) | **6.7 MB** | 84.8% | 68.3% | **75.7%** | **35.3 ms** |
+| [`Isotonic DistilBERT PII`](https://huggingface.co/Isotonic/distilbert_finetuned_ai4privacy_v2) (66.4M) | 63.8 MB | 67.2% | 63.2% | 65.1% | 146.1 ms |
+| Microsoft Presidio (`en_core_web_lg`) | 382.0 MB *(spaCy)* | 67.6% | 54.5% | 60.4% | 102.1 ms |
+| [`Isotonic DeBERTa-v3 PII`](https://huggingface.co/Isotonic/deberta-v3-base_finetuned_ai4privacy_v2) (183.9M) | 176.6 MB | 35.4% | 75.8% | 48.3% | 501.4 ms |
+
+See [Usage and Limitations](#usage-and-limitations) before using this model in production.
 
 ## Getting Started
 
-Load the weights with the Rust CLI in [nelsonmilian/tiny-pii-redactor](https://github.com/nelsonmilian/tiny-pii-redactor) (requires Rust `>= 1.94`). All three quantized packages are already checked into `dist/` in that repository.
+### 1. Download a Prebuilt Release (No Rust Required)
 
-### 1. Build and Run with the Rust CLI
+Grab the archive for your OS from [GitHub Releases](https://github.com/nelsonmilian/tiny-pii-redactor/releases) (macOS Apple Silicon/Intel, Linux x86_64/ARM64, Windows x86_64). Each archive bundles the standalone `pii-redact` binary together with the default 6.69 MB `model/` directory and `examples/custom-rules.json`:
+
+```bash
+tar -xzf pii-redact-v0.1.0-macos-arm64.tar.gz
+cd pii-redact-v0.1.0-macos-arm64
+./pii-redact "Customer Alex Murphy (SSN: 987-65-4321, CVV: 739) emailed alex.murphy@corp.org."
+```
+
+### 2. Custom Regex Rules and Agent Skill
+
+`pii-redact` pairs this neural model with linear-time Rust regex overrides for structured API keys (`ghp_`, `github_pat_`, `sk-proj-`, `sk-ant-api`, `AKIA`) and contextual CVVs, plus custom JSON rule files for vendor tokens or company IDs:
+
+```bash
+# Layer custom JSON rules on top of the built-in defaults
+pii-redact --rules examples/custom-rules.json "Badge EMP-408219 used acme_live_51NxAbCdEfGhIjKlMnOpQr (PIN: 4829)."
+
+# Inspect built-in rules or validate/test a custom rules file (instant, no model load)
+pii-redact --list-rules
+pii-redact --test-rules examples/custom-rules.json
+
+# Print or install the built-in SKILL.md for coding agents
+pii-redact skill
+pii-redact skill --install
+```
+
+### 3. Build from Source with the Rust CLI
+
+Requires Rust `>= 1.94`. Fetch the default weights from Hugging Face (SHA-256 verified) and build:
 
 ```bash
 git clone https://github.com/nelsonmilian/tiny-pii-redactor.git
-cd tiny-pii-redactor/pii-redact
+cd tiny-pii-redactor
+./scripts/fetch-model.sh
+cd pii-redact
 RUSTFLAGS="-C target-cpu=native" cargo build --release
 cp target/release/pii-redact ../dist/pii-redact
 cd ..
@@ -169,7 +213,7 @@ Output:
 Customer [FIRST_NAME] [LAST_NAME] (SSN: [SSN], DOB: [DATE_OF_BIRTH]) emailed [EMAIL] from [IPV4].
 ```
 
-### 2. Common Modes and Options
+### 4. Common Modes and Options
 
 ```bash
 # Reversible placeholders (writes the JSON map to stderr)
@@ -191,7 +235,7 @@ echo "Call +1-415-892-3310 or SSN 987-65-4321" | ./dist/pii-redact --mode remove
 
 You can also set `PII_REDACT_MODEL_DIR` instead of passing `--model-dir`.
 
-### 3. Download Standalone Weights
+### 5. Download Standalone Weights
 
 If you already have the binary or are writing your own loader, download a single variant with the `hf` CLI:
 
