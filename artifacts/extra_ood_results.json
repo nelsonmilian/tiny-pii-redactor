@@ -1,0 +1,178 @@
+{
+  "TAB_echr_test_127": {
+    "tiny-6.93M Q8 (PERSON)": {
+      "char_p": 97.82,
+      "char_r": 60.42,
+      "char_f1": 74.7,
+      "char_f2": 65.42,
+      "span_r50": 74.53,
+      "spans": 958,
+      "direct_person_span_r50": 76.55,
+      "p50_ms": 84.6
+    },
+    "tiny-9.06M Q8 (PERSON)": {
+      "char_p": 98.18,
+      "char_r": 61.2,
+      "char_f1": 75.4,
+      "char_f2": 66.18,
+      "span_r50": 75.89,
+      "spans": 958,
+      "direct_person_span_r50": 82.74,
+      "p50_ms": 79.3
+    },
+    "Isotonic DistilBERT 66M Q8 (PERSON)": {
+      "char_p": 99.52,
+      "char_r": 66.35,
+      "char_f1": 79.62,
+      "char_f2": 71.09,
+      "span_r50": 70.25,
+      "spans": 958,
+      "direct_person_span_r50": 84.96,
+      "p50_ms": 453.5
+    },
+    "Presidio en_core_web_lg (PERSON)": {
+      "char_p": 96.87,
+      "char_r": 83.13,
+      "char_f1": 89.48,
+      "char_f2": 85.56,
+      "span_r50": 90.19,
+      "spans": 958,
+      "direct_person_span_r50": 98.23,
+      "p50_ms": 200.1
+    },
+    "tiny-6.93M Q8 (--all-entities)": {
+      "char_p": 92.54,
+      "char_r": 59.2,
+      "char_f1": 72.21,
+      "char_f2": 63.8,
+      "span_r50": 61.91,
+      "spans": 5161,
+      "direct_all_span_r50": 50.14,
+      "p50_ms": 95.7
+    },
+    "tiny-9.06M Q8 (--all-entities)": {
+      "char_p": 92.42,
+      "char_r": 60.67,
+      "char_f1": 73.25,
+      "char_f2": 65.15,
+      "span_r50": 62.89,
+      "spans": 5161,
+      "direct_all_span_r50": 53.15,
+      "p50_ms": 73.5
+    },
+    "Isotonic DistilBERT 66M Q8 (all)": {
+      "char_p": 94.75,
+      "char_r": 69.26,
+      "char_f1": 80.02,
+      "char_f2": 73.2,
+      "span_r50": 73.59,
+      "spans": 5161,
+      "direct_all_span_r50": 89.86,
+      "p50_ms": 461.7
+    },
+    "Presidio en_core_web_lg (all)": {
+      "char_p": 91.15,
+      "char_r": 68.43,
+      "char_f1": 78.17,
+      "char_f2": 72.02,
+      "span_r50": 73.78,
+      "spans": 5161,
+      "direct_all_span_r50": 61.37,
+      "p50_ms": 261.8
+    }
+  },
+  "Privy_300": {
+    "tiny-6.93M Q8 (default)": {
+      "char_p": 61.61,
+      "char_r": 43.11,
+      "char_f1": 50.73,
+      "char_f2": 45.87,
+      "span_r50": 36.63,
+      "spans": 677,
+      "p50_ms": 14.0
+    },
+    "tiny-6.93M Q8 (--all-entities)": {
+      "char_p": 65.71,
+      "char_r": 62.08,
+      "char_f1": 63.84,
+      "char_f2": 62.77,
+      "span_r50": 52.58,
+      "spans": 677,
+      "p50_ms": 14.1
+    },
+    "tiny-9.06M Q8 (default)": {
+      "char_p": 57.55,
+      "char_r": 43.72,
+      "char_f1": 49.69,
+      "char_f2": 45.93,
+      "span_r50": 37.37,
+      "spans": 677,
+      "p50_ms": 12.3
+    },
+    "tiny-9.06M Q8 (--all-entities)": {
+      "char_p": 62.85,
+      "char_r": 63.31,
+      "char_f1": 63.08,
+      "char_f2": 63.22,
+      "span_r50": 54.06,
+      "spans": 677,
+      "p50_ms": 15.1
+    },
+    "Isotonic DistilBERT 66M Q8 (all)": {
+      "char_p": 63.33,
+      "char_r": 67.29,
+      "char_f1": 65.25,
+      "char_f2": 66.46,
+      "span_r50": 61.45,
+      "spans": 677,
+      "p50_ms": 84.2
+    },
+    "Presidio en_core_web_lg (all)": {
+      "char_p": 57.64,
+      "char_r": 52.26,
+      "char_f1": 54.82,
+      "char_f2": 53.26,
+      "span_r50": 46.97,
+      "spans": 677,
+      "p50_ms": 20.3
+    }
+  },
+  "ai4privacy_en_300": {
+    "tiny-6.93M Q8 (--all-entities)": {
+      "char_p": 95.03,
+      "char_r": 86.93,
+      "char_f1": 90.8,
+      "char_f2": 88.44,
+      "span_r50": 81.61,
+      "spans": 2197,
+      "p50_ms": 7.7
+    },
+    "tiny-9.06M Q8 (--all-entities)": {
+      "char_p": 95.63,
+      "char_r": 88.81,
+      "char_f1": 92.09,
+      "char_f2": 90.09,
+      "span_r50": 83.57,
+      "spans": 2197,
+      "p50_ms": 7.3
+    },
+    "Isotonic DistilBERT 66M Q8 (in-dist!)": {
+      "char_p": 96.14,
+      "char_r": 92.49,
+      "char_f1": 94.28,
+      "char_f2": 93.2,
+      "span_r50": 91.67,
+      "spans": 2197,
+      "p50_ms": 51.9
+    },
+    "Presidio en_core_web_lg (all)": {
+      "char_p": 91.17,
+      "char_r": 70.53,
+      "char_f1": 79.53,
+      "char_f2": 73.87,
+      "span_r50": 63.45,
+      "spans": 2197,
+      "p50_ms": 31.7
+    }
+  }
+}

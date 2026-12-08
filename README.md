@@ -123,6 +123,20 @@ To measure out-of-distribution performance on unseen English documents, `pipelin
 | Microsoft Presidio (`en_core_web_lg`) | 382.0 MB *(spaCy)* | 67.6% | 54.5% | 60.4% | 102.1 ms |
 | [`Isotonic DeBERTa-v3 PII`](https://huggingface.co/Isotonic/deberta-v3-base_finetuned_ai4privacy_v2) (183.9M) | 176.6 MB | 35.4% | 75.8% | 48.3% | 501.4 ms |
 
+### Multi-Domain English OOD Summary (`pipeline/eval_ood_suite.py`)
+
+We also evaluated `tiny-pii-redactor` (`--all-entities`, Q8) against English-only `Isotonic DistilBERT` (`66.4M`, `63.8 MB` Q8) and `Microsoft Presidio` (`en_core_web_lg`, `382 MB`) across three additional unseen domains—general prose (`ai4privacy-en`, 300 docs), structured JSON/SQL/API logs (`Privy`, 300 docs), and **real human-written** European Court of Human Rights legal rulings ([TAB](https://github.com/NorskRegnesentral/text-anonymization-benchmark), 127 rulings, median 3,886 chars; `artifacts/extra_ood_results.json`):
+
+| Domain (English-only) | `tiny` 6.93M (`6.7 MB`) | `tiny` 9.06M (`8.7 MB`) | `DistilBERT` 66M (`64 MB`) | `Presidio` (`382 MB`) |
+| --- | ---: | ---: | ---: | ---: |
+| **ai4privacy-en** (300 general docs, Char F1 / p50) | **90.8%** · `7.7 ms` | **92.1%** · `7.3 ms` | 94.3%* · `51.9 ms` | 79.5% · `31.7 ms` |
+| **Gretel Finance** (200 finance docs, Char F1 / p50) | **75.7%** · `35.3 ms` | **77.4%** · `32.5 ms` | 65.1% · `146.1 ms` | 60.4% · `102.1 ms` |
+| **Privy** (300 JSON/SQL/API logs, Char F1 / p50) | **63.8%** · `14.1 ms` | **63.1%** · `15.1 ms` | 65.3% · `84.2 ms` | 54.8% · `20.3 ms` |
+| **TAB Legal** (127 **real** ECHR rulings, Person F1 / p50) | 74.7% · `84.6 ms` | 75.4% · `79.3 ms` | 79.6% · `453.5 ms` | **89.5%** · `200.1 ms` |
+| **TAB Legal** (Full Direct+Quasi Mask F1 / p50) | 72.2% · `95.7 ms` | 73.3% · `73.5 ms` | **80.0%** · `461.7 ms` | 78.2% · `261.8 ms` |
+
+*\*`Isotonic DistilBERT` was trained on `ai4privacy` (in-distribution on that row). On real human-written European legal rulings (TAB), `tiny-pii-redactor` stays fast (`74–79 ms` on 3,900-char docs) with `98.2%` precision on names (`82.7%` direct applicant recall on `9.06M`), while spaCy/Presidio leads real legal prose (`89.5%` Person F1, `98.2%` direct recall) because it was trained on real OntoNotes text rather than synthetic US-skewed PII.*
+
 See [Usage and Limitations](#usage-and-limitations) before using this model in production.
 
 ## Getting Started
