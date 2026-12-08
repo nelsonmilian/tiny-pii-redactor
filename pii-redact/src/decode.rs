@@ -87,6 +87,171 @@ fn is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
+/// Punctuation that delimits structured containers (JSON, SQL, XML, CSV, env vars)
+/// rather than gluing pieces of a single identifier (`-`, `.`, `_`, `@`, `/`, `:`, `+`, `(`, `)`).
+fn is_container_delimiter(tok: &str) -> bool {
+    matches!(
+        tok,
+        "\"" | "'" | "`" | "{" | "}" | "[" | "]" | "<" | ">" | "," | ";" | "="
+    )
+}
+
+fn is_honorific(tok: &str) -> bool {
+    matches!(
+        tok.trim_end_matches('.').to_ascii_lowercase().as_str(),
+        "mr" | "mrs"
+            | "ms"
+            | "miss"
+            | "dr"
+            | "prof"
+            | "sir"
+            | "lady"
+            | "lord"
+            | "judge"
+            | "justice"
+            | "capt"
+            | "sgt"
+            | "lt"
+            | "rev"
+            | "hon"
+    )
+}
+
+fn is_calendar_or_title_word(lower: &str) -> bool {
+    matches!(
+        lower,
+        "monday"
+            | "tuesday"
+            | "wednesday"
+            | "thursday"
+            | "friday"
+            | "saturday"
+            | "sunday"
+            | "january"
+            | "february"
+            | "march"
+            | "april"
+            | "may"
+            | "june"
+            | "july"
+            | "august"
+            | "september"
+            | "october"
+            | "november"
+            | "december"
+    ) || is_honorific(lower)
+}
+
+fn is_titlecase_name_token(tok: &str) -> bool {
+    let mut chars = tok.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_uppercase() {
+        return false;
+    }
+    let mut len = 1usize;
+    let mut has_lower = false;
+    for c in chars {
+        if !c.is_alphabetic() {
+            return false;
+        }
+        if c.is_lowercase() {
+            has_lower = true;
+        }
+        len += 1;
+    }
+    len >= 4 && has_lower
+}
+
+/// Propagate high-confidence detected surnames to untagged exact-matching capitalized
+/// repeats in the same document.
+///
+/// Only fires when `last_name` is permitted. Requires either an immediately preceding
+/// honorific (`Dr Price`, `Mr. Figiel`) or a 5+ character titlecase surname that never
+/// appears in lowercase anywhere in the document (guarding common-word surnames like
+/// `Price`, `Brown`, or `Black`).
+fn propagate_document_names(
+    text: &str,
+    matches: &[(usize, usize, &str)],
+    mut spans: Vec<(usize, usize, String, f32)>,
+    allowed_entities: Option<&HashSet<String>>,
+    confidence_threshold: Option<f32>,
+) -> Vec<(usize, usize, String, f32)> {
+    const PROP_SCORE: f32 = 0.85;
+
+    if allowed_entities.is_some_and(|allow| !allow.contains("last_name")) {
+        return spans;
+    }
+    if confidence_threshold.is_some_and(|th| PROP_SCORE < th) {
+        return spans;
+    }
+
+    let mut known_surnames: HashSet<&str> = HashSet::new();
+    for (s, e, label, score) in &spans {
+        if label == "last_name" && *score >= PROP_SCORE {
+            for &(ws, we, tok) in matches {
+                if ws >= *s && we <= *e && is_titlecase_name_token(tok) {
+                    let lower = tok.to_lowercase();
+                    if !is_calendar_or_title_word(&lower) {
+                        known_surnames.insert(tok);
+                    }
+                }
+            }
+        }
+    }
+    if known_surnames.is_empty() {
+        return spans;
+    }
+
+    let doc_lower: HashSet<String> = matches
+        .iter()
+        .filter(|&&(_, _, tok)| tok.chars().next().is_some_and(|c| c.is_lowercase()))
+        .map(|&(_, _, tok)| tok.to_lowercase())
+        .collect();
+
+    let mut extra: Vec<(usize, usize, String, f32)> = Vec::new();
+    for (wi, &(ws, we, tok)) in matches.iter().enumerate() {
+        if !known_surnames.contains(tok) {
+            continue;
+        }
+        if spans.iter().any(|(s, e, _, _)| ws < *e && we > *s) {
+            continue;
+        }
+
+        let preceded_by_honorific = if wi >= 1 {
+            let (hon_idx, hon_end) = if matches[wi - 1].2 == "."
+                && wi >= 2
+                && matches[wi - 1].0 == matches[wi - 2].1
+            {
+                (wi - 2, matches[wi - 1].1)
+            } else {
+                (wi - 1, matches[wi - 1].1)
+            };
+            is_honorific(matches[hon_idx].2)
+                && hon_end <= ws
+                && text[hon_end..ws]
+                    .chars()
+                    .all(|c| c == ' ' || c == '\t' || c == '\u{00a0}')
+        } else {
+            false
+        };
+
+        let safe_standalone =
+            tok.chars().count() >= 5 && !doc_lower.contains(&tok.to_lowercase());
+
+        if preceded_by_honorific || safe_standalone {
+            extra.push((ws, we, "last_name".to_string(), PROP_SCORE));
+        }
+    }
+
+    if !extra.is_empty() {
+        spans.extend(extra);
+        spans.sort_by_key(|(s, e, _, _)| (*s, *e));
+    }
+    spans
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct DetectedSpan {
     /// Byte start offset in UTF-8 input string
@@ -420,9 +585,10 @@ impl PiiDetector {
             let mut i = 0usize;
             while i < matches.len() {
                 let mut j = i;
-                if word_logits[i].is_some() {
+                if word_logits[i].is_some() && !is_container_delimiter(matches[i].2) {
                     while j + 1 < matches.len()
                         && word_logits[j + 1].is_some()
+                        && !is_container_delimiter(matches[j + 1].2)
                         && matches[j + 1].0 == matches[j].1
                     {
                         j += 1;
@@ -533,6 +699,14 @@ impl PiiDetector {
             }
             merged.push(sp);
         }
+
+        let merged = propagate_document_names(
+            text,
+            matches,
+            merged,
+            allowed_entities,
+            confidence_threshold,
+        );
 
         let merged = apply_rules(text, merged, &self.rules, allowed_entities, explicit_entities);
 
@@ -658,5 +832,73 @@ mod tests {
         // The middle piece narrowly prefers phone_number between two confident ssn pieces.
         let run: [&[f32]; 3] = [&[0.0, 4.0, 0.0, 0.0], &[0.0, 1.0, 0.0, 1.3], &[0.0, 4.0, 0.0, 0.0]];
         assert_eq!(best_path(&run, &rule()), vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn container_delimiters_break_glued_runs() {
+        for delim in ["\"", "'", "`", "{", "}", "[", "]", "<", ">", ",", ";", "="] {
+            assert!(is_container_delimiter(delim), "expected delimiter: {delim}");
+        }
+        for intra in ["-", ".", "_", "@", "/", ":", "+", "(", ")"] {
+            assert!(
+                !is_container_delimiter(intra),
+                "intra-identifier char should remain glued: {intra}"
+            );
+        }
+    }
+
+    #[test]
+    fn propagate_names_catches_titled_and_standalone_surnames_without_false_positives() {
+        let text = "Piotr Figiel met Sarah Price and Jane March. \
+                    Later, Figiel appealed the price. \
+                    Dr. Price confirmed that Price and March agreed.";
+        let matches = pretokenize(text);
+        let find = |needle: &str| {
+            let s = text.find(needle).unwrap();
+            (s, s + needle.len())
+        };
+        let (fs, fe) = find("Figiel");
+        let (ps, pe) = find("Price");
+        let (ms, me) = find("March");
+
+        let seed = vec![
+            (fs, fe, "last_name".to_string(), 0.96),
+            (ps, pe, "last_name".to_string(), 0.94),
+            (ms, me, "last_name".to_string(), 0.95),
+        ];
+
+        let out = propagate_document_names(text, &matches, seed, None, None);
+        let hits: Vec<(&str, &str)> = out
+            .iter()
+            .map(|(s, e, lbl, _)| (&text[*s..*e], lbl.as_str()))
+            .collect();
+
+        // Expected:
+        // - original 3 seeds ("Figiel", "Price", "March")
+        // - standalone "Figiel" (len >= 5 and never lowercase in doc)
+        // - "Dr. Price" -> catches "Price" after honorific despite lowercase "price" in doc
+        // - untitled "Price" is skipped because "price" appears lowercase in doc
+        // - second "March" is skipped because it is a calendar month
+        assert_eq!(
+            hits,
+            vec![
+                ("Figiel", "last_name"),
+                ("Price", "last_name"),
+                ("March", "last_name"),
+                ("Figiel", "last_name"),
+                ("Price", "last_name"),
+            ]
+        );
+
+        // Respects allowed_entities filter.
+        let email_only: HashSet<String> = ["email".to_string()].into_iter().collect();
+        let filtered = propagate_document_names(
+            text,
+            &matches,
+            vec![(fs, fe, "last_name".to_string(), 0.96)],
+            Some(&email_only),
+            None,
+        );
+        assert_eq!(filtered.len(), 1);
     }
 }
